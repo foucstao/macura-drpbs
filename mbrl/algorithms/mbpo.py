@@ -3,6 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 import os
+import time
 from typing import Optional, Sequence, cast
 
 import gymnasium as gym
@@ -21,6 +22,7 @@ import mbrl.util.common
 import mbrl.util.math
 from mbrl.planning.sac_wrapper import SACAgent
 from mbrl.third_party.pytorch_sac import VideoRecorder
+from mbrl.util.training_progress import TrainingProgress
 from omegaconf import OmegaConf
 import colorednoise as cn
 
@@ -38,7 +40,8 @@ def rollout_model_and_populate_sac_buffer(
         sac_samples_action: bool,
         rollout_horizon: int,
         batch_size: int,
-        env_steps):
+        env_steps,
+        progress_callback=None):
     batch = replay_buffer.sample(batch_size)
     initial_obs, *_ = cast(mbrl.types.TransitionBatch, batch).astuple()
     model_state = model_env.reset(
@@ -65,6 +68,13 @@ def rollout_model_and_populate_sac_buffer(
         num_added += (~accum_terminated).sum()
         obs = pred_next_obs
         accum_terminated |= pred_terminated.squeeze()
+        if progress_callback is not None:
+            progress_callback(
+                i + 1,
+                rollout_horizon,
+                int((~accum_terminated).sum()),
+                int(num_added),
+            )
 
 
 def maybe_replace_sac_buffer(
@@ -96,6 +106,7 @@ def train(
         silent: bool = False,
         work_dir: Optional[str] = None,
 ) -> np.float32:
+    run_started_at = time.perf_counter()
     # ------------------- Initialization -------------------
     debug_mode = cfg.get("debug_mode", False)
 
@@ -116,16 +127,24 @@ def train(
         load_checkpoints = True
 
     # ------------------- Create Logger -------------------
-    logger = mbrl.util.Logger(work_dir)
+    logger = mbrl.util.Logger(work_dir, console_output=False)
     logger.register_group(
         mbrl.constants.RESULTS_LOG_NAME,
         mbrl.constants.MBPO_LOG_FORMAT,
         color="green",
         dump_frequency=1,
+        console_output=True,
     )
 
     save_video = cfg.get("save_video", False)
     video_recorder = VideoRecorder(work_dir if save_video else None)
+    progress = TrainingProgress(
+        "MBPO",
+        cfg.overrides.num_steps,
+        cfg.overrides.epoch_length,
+        enabled=not silent,
+        run_start=run_started_at,
+    )
 
     rng = np.random.default_rng(seed=cfg.seed)
     torch_generator = torch.Generator(device=cfg.device)
@@ -145,6 +164,13 @@ def train(
         action_type=dtype,
         reward_type=dtype,
     )
+    progress.set_context(
+        phase="initial exploration",
+        real_buffer=len(replay_buffer),
+        real_capacity=replay_buffer.capacity,
+        model_buffer=0,
+    )
+    progress.refresh(force=True)
     random_explore = cfg.algorithm.random_initial_explore
     mbrl.util.common.rollout_agent_trajectories(
         env,
@@ -153,7 +179,9 @@ def train(
         {} if random_explore else {"sample": True, "batched": False},
         replay_buffer=replay_buffer,
     )
-
+    progress.set_context(
+        real_buffer=len(replay_buffer), real_capacity=replay_buffer.capacity
+    )
     # ---------------------------------------------------------
     # --------------------- Training Loop ---------------------
     rollout_batch_size = (
@@ -181,7 +209,10 @@ def train(
     best_eval_reward = -np.inf
     epoch = 0
     sac_buffer = None
+
+    progress.start_training()
     while env_steps < cfg.overrides.num_steps:
+        progress.start_epoch(env_steps, epoch)
         rollout_length = int(
             mbrl.util.math.truncated_linear(
                 *(cfg.overrides.rollout_schedule + [epoch + 1])
@@ -189,8 +220,17 @@ def train(
         )
         sac_buffer_capacity = rollout_length * rollout_batch_size * trains_per_epoch
         sac_buffer_capacity *= cfg.overrides.num_epochs_to_retain_sac_buffer
-        sac_buffer = maybe_replace_sac_buffer(
-            sac_buffer, obs_shape, act_shape, sac_buffer_capacity, cfg.seed
+        with progress.phase("buffer_resize"):
+            sac_buffer = maybe_replace_sac_buffer(
+                sac_buffer, obs_shape, act_shape, sac_buffer_capacity, cfg.seed
+            )
+        progress.set_context(
+            epoch=epoch,
+            rollout_horizon=rollout_length,
+            real_buffer=len(replay_buffer),
+            real_capacity=replay_buffer.capacity,
+            model_buffer=len(sac_buffer),
+            model_capacity=sac_buffer.capacity,
         )
         obs, terminated, truncated = None, False, False
         if exploration_type_env == "pink":
@@ -202,45 +242,58 @@ def train(
                 terminated = False
                 truncated = False
             # --- Doing env step and adding to model dataset ---
-            if exploration_type_env == "pink":
-                next_obs, reward, terminated, truncated, _ = mbrl.util.common.step_env_and_add_to_buffer_eps(
-                    env, obs, agent, {}, replay_buffer, eps=action_noise[:, steps_epoch])
-            elif exploration_type_env == "white":
-                next_obs, reward, terminated, truncated , _ = mbrl.util.common.step_env_and_add_to_buffer(
-                    env, obs, agent, {"sample":True}, replay_buffer
-                )
-            elif exploration_type_env == "det":
-                next_obs, reward, terminated, truncated, _ = mbrl.util.common.step_env_and_add_to_buffer(
-                    env, obs, agent, {}, replay_buffer
-                )
-            else:
-                print("Pls choose pink, white or det as exploration_type_env!")
-                raise NotImplementedError
+            with progress.phase("environment"):
+                if exploration_type_env == "pink":
+                    next_obs, reward, terminated, truncated, _ = mbrl.util.common.step_env_and_add_to_buffer_eps(
+                        env, obs, agent, {}, replay_buffer, eps=action_noise[:, steps_epoch])
+                elif exploration_type_env == "white":
+                    next_obs, reward, terminated, truncated , _ = mbrl.util.common.step_env_and_add_to_buffer(
+                        env, obs, agent, {"sample":True}, replay_buffer
+                    )
+                elif exploration_type_env == "det":
+                    next_obs, reward, terminated, truncated, _ = mbrl.util.common.step_env_and_add_to_buffer(
+                        env, obs, agent, {}, replay_buffer
+                    )
+                else:
+                    progress.write("Pls choose pink, white or det as exploration_type_env!")
+                    raise NotImplementedError
+            progress.set_context(real_buffer=len(replay_buffer))
+            
             # --------------- Model Training -----------------
             if (env_steps + 1) % cfg.overrides.freq_train_model == 0:
-                mbrl.util.common.train_model_and_save_model_and_data(
-                    dynamics_model,
-                    model_trainer,
-                    cfg.overrides,
-                    replay_buffer,
-                    work_dir=work_dir,
-                )
+                with progress.phase("dynamics+save", refresh=True):
+                    progress.start_model_train(env_steps + 1)
+                    try:
+                        mbrl.util.common.train_model_and_save_model_and_data(
+                            dynamics_model,
+                            model_trainer,
+                            cfg.overrides,
+                            replay_buffer,
+                            work_dir=work_dir,
+                            callback=progress.model_epoch_callback,
+                            batch_callback=progress.model_batch_callback,
+                        )
+                    finally:
+                        progress.finish_model_train()
 
                 # --------- Rollout new model and store imagined trajectories --------
                 # Batch all rollouts for the next freq_train_model steps together
-                rollout_model_and_populate_sac_buffer(
-                    model_env,
-                    replay_buffer,
-                    agent,
-                    sac_buffer,
-                    cfg.algorithm.sac_samples_action,
-                    rollout_length,
-                    rollout_batch_size,
-                    env_steps
-                )
+                with progress.phase("model_rollout", refresh=True):
+                    rollout_model_and_populate_sac_buffer(
+                        model_env,
+                        replay_buffer,
+                        agent,
+                        sac_buffer,
+                        cfg.algorithm.sac_samples_action,
+                        rollout_length,
+                        rollout_batch_size,
+                        env_steps,
+                        progress_callback=progress.rollout_step,
+                    )
+                progress.set_context(model_buffer=len(sac_buffer))
 
                 if debug_mode:
-                    print(
+                    progress.write(
                         f"Epoch: {epoch}. "
                         f"SAC buffer size: {len(sac_buffer)}. "
                         f"Rollout length: {rollout_length}. "
@@ -252,30 +305,58 @@ def train(
             if critic_reset and env_steps%critic_reset_every_step==0:
                 agent.sac_agent.critic.reset_weights(critic_reset_factor)
 
-            for _ in range(cfg.overrides.num_sac_updates_per_step):
-                use_real_data = rng.random() < cfg.algorithm.real_data_ratio
-                which_buffer = replay_buffer if use_real_data else sac_buffer
-                if (env_steps + 1) % cfg.overrides.sac_updates_every_steps != 0 or len(
-                        which_buffer
-                ) < cfg.overrides.sac_batch_size:
-                    break  # only update every once in a while
+            step_sac_updates = 0
+            step_real_batches = 0
+            progress.update_ac(0, cfg.overrides.num_sac_updates_per_step)
+            with progress.phase("sac"):
+                for _ in range(cfg.overrides.num_sac_updates_per_step):
+                    use_real_data = rng.random() < cfg.algorithm.real_data_ratio
+                    which_buffer = replay_buffer if use_real_data else sac_buffer
+                    if (env_steps + 1) % cfg.overrides.sac_updates_every_steps != 0 or len(
+                            which_buffer
+                    ) < cfg.overrides.sac_batch_size:
+                        break  # only update every once in a while
 
-                agent.sac_agent.update_parameters(
-                    which_buffer,
-                    cfg.overrides.sac_batch_size,
-                    updates_made,
-                    logger,
-                    reverse_mask=True,
-                )
-                updates_made += 1
-                if not silent and updates_made % cfg.log_frequency_agent == 0:
-                    logger.dump(updates_made, save=True)
+                    agent.sac_agent.update_parameters(
+                        which_buffer,
+                        cfg.overrides.sac_batch_size,
+                        updates_made,
+                        logger,
+                        reverse_mask=True,
+                    )
+                    updates_made += 1
+                    step_sac_updates += 1
+                    step_real_batches += int(use_real_data)
+                    progress.update_ac(
+                        step_sac_updates, cfg.overrides.num_sac_updates_per_step
+                    )
+                    if not silent and updates_made % cfg.log_frequency_agent == 0:
+                        logger.dump(updates_made, save=True)
+            progress.record_sac_updates(step_sac_updates, step_real_batches)
 
             # ------ Epoch ended (evaluate and save model) ------
-            if (env_steps + 1) % cfg.overrides.epoch_length == 0:
-                avg_reward = mbrl.util.common.evaluate(
-                    test_env, agent, cfg.algorithm.num_eval_episodes, video_recorder
-                )
+            epoch_finished = (env_steps + 1) % cfg.overrides.epoch_length == 0
+            if epoch_finished:
+                with progress.phase("evaluation", refresh=True):
+                    avg_reward = mbrl.util.common.evaluate(
+                        test_env, agent, cfg.algorithm.num_eval_episodes, video_recorder
+                    )
+
+                if avg_reward > best_eval_reward:
+                    with progress.phase("agent_checkpoint"):
+                        video_recorder.save(f"{epoch}.mp4")
+                        best_eval_reward = avg_reward
+                        agent.sac_agent.save_checkpoint(
+                            ckpt_path=os.path.join(work_dir, "sac.pth")
+                        )
+                progress.set_context(reward=float(avg_reward))
+
+            progress.update_step(
+                env_steps + 1,
+                ac_updates=step_sac_updates,
+                ac_updates_target=cfg.overrides.num_sac_updates_per_step,
+            )
+            if epoch_finished:
                 logger.log_data(
                     mbrl.constants.RESULTS_LOG_NAME,
                     {
@@ -285,15 +366,9 @@ def train(
                         "rollout_length": rollout_length,
                     },
                 )
-
-                if avg_reward > best_eval_reward:
-                    video_recorder.save(f"{epoch}.mp4")
-                    best_eval_reward = avg_reward
-                    agent.sac_agent.save_checkpoint(
-                        ckpt_path=os.path.join(work_dir, "sac.pth")
-                    )
                 epoch += 1
 
             env_steps += 1
             obs = next_obs
+    progress.close()
     return np.float32(best_eval_reward)

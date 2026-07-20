@@ -480,6 +480,7 @@ def train_model_and_save_model_and_data(
         replay_buffer: ReplayBuffer,
         work_dir: Optional[Union[str, pathlib.Path]] = None,
         callback: Optional[Callable] = None,
+        batch_callback: Optional[Callable] = None,
 ):
     """Convenience function for training a model and saving results.
 
@@ -503,6 +504,9 @@ def train_model_and_save_model_and_data(
             model and buffer to.
         callback (callable, optional): if provided, this function will be called after
             every training epoch. See :class:`mbrl.models.ModelTrainer` for signature.
+        batch_callback (callable, optional): if provided, this function will be called
+            after every model training and validation batch. It is intended for passive
+            progress reporting and does not affect model training.
     """
     # dataset_train is bootstrap iterator, so it gets seperate batches for each model to train.
     # dataset_val is a Transition iterator, because we only need to sample one batch out of the iterator
@@ -537,6 +541,7 @@ def train_model_and_save_model_and_data(
         patience=cfg.get("patience", 1),
         improvement_threshold=cfg.get("improvement_threshold", 0.01),
         callback=callback,
+        batch_callback=batch_callback,
         train_period=cfg.freq_train_model
     )
     if work_dir is not None:

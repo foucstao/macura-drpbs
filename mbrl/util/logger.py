@@ -5,10 +5,12 @@
 import collections
 import csv
 import pathlib
-from typing import Counter, Dict, List, Mapping, Tuple, Union
+import sys
+from typing import Counter, Dict, List, Mapping, Optional, Tuple, Union
 
 import termcolor
 import torch
+import tqdm
 
 LogFormatType = List[Tuple[str, str, str]]
 LogTypes = Union[int, float, torch.Tensor]
@@ -88,16 +90,26 @@ class MetersGroup(object):
         for key, disp_key, ty in self._formatting:
             value = data.get(key, 0)
             pieces.append(self._format(disp_key, value, ty))
-        print(" | ".join(pieces))
+        # tqdm.write() preserves active progress bars while behaving like print()
+        # when no bar is present.
+        tqdm.tqdm.write(" | ".join(pieces), file=sys.stderr)
 
-    def dump(self, step: int, prefix: str, save: bool = True, color: str = "yellow"):
+    def dump(
+        self,
+        step: int,
+        prefix: str,
+        save: bool = True,
+        color: str = "yellow",
+        console_output: bool = True,
+    ):
         if len(self._meters) == 0:
             return
         if save:
             data = dict([(key, meter.value()) for key, meter in self._meters.items()])
             data["step"] = step
             self._dump_to_csv(data)
-            self._dump_to_console(data, prefix, color)
+            if console_output:
+                self._dump_to_console(data, prefix, color)
         self._meters.clear()
 
 
@@ -114,15 +126,18 @@ class Logger(object):
 
     Args:
         log_dir (str or pathlib.Path): the directory where to save the logs.
-        enable_back_compatible (bool, optional): if ``True``, this logger can be used in the
-            methods in the `pytorch_sac` library. Defaults to ``False``.
+        console_output (bool): default terminal-output setting for all logging groups.
+            This never disables CSV output. Defaults to ``True``.
     """
 
     def __init__(
-        self, log_dir: Union[str, pathlib.Path]
+        self,
+        log_dir: Union[str, pathlib.Path],
+        console_output: bool = True,
     ):
         self._log_dir = pathlib.Path(log_dir)
-        self._groups: Dict[str, Tuple[MetersGroup, int, str]] = {}
+        self._console_output = bool(console_output)
+        self._groups: Dict[str, Tuple[MetersGroup, int, str, bool]] = {}
         self._group_steps: Counter[str] = collections.Counter()
         self.register_group("train", SAC_TRAIN_LOG_FORMAT)
         self.register_group("eval", EVAL_LOG_FORMAT, color="green")
@@ -133,6 +148,7 @@ class Logger(object):
         log_format: LogFormatType,
         dump_frequency: int = 1,
         color: str = "yellow",
+        console_output: Optional[bool] = None,
     ):
         """Register a logging group.
 
@@ -148,13 +164,23 @@ class Logger(object):
                 should the logger dump the data collected since the last call. If
                 ``dump_frequency > 1``, then the data collected between calls is averaged.
             color (str): a color to use for this group in the console.
+            console_output (bool, optional): whether this group should be printed to
+                the terminal. CSV output is unaffected. If omitted, the logger-level
+                setting is used.
 
         """
         if group_name in self._groups:
             print(f"Group {group_name} has already been registered.")
             return
         new_group = MetersGroup(self._log_dir / group_name, formatting=log_format)
-        self._groups[group_name] = (new_group, dump_frequency, color)
+        if console_output is None:
+            console_output = self._console_output
+        self._groups[group_name] = (
+            new_group,
+            dump_frequency,
+            color,
+            bool(console_output),
+        )
         self._group_steps[group_name] = 0
 
     def log_histogram(self, *_args):
@@ -174,7 +200,7 @@ class Logger(object):
         """
         if group_name not in self._groups:
             raise ValueError(f"Group {group_name} has not been registered.")
-        meter_group, dump_frequency, color = self._groups[group_name]
+        meter_group, dump_frequency, color, _ = self._groups[group_name]
         for key, value in data.items():
             if isinstance(value, torch.Tensor):
                 value = value.item()  # type: ignore
@@ -186,8 +212,14 @@ class Logger(object):
     def _dump(self, group_name: str, save: bool = True):
         if group_name not in self._groups:
             raise ValueError(f"Group {group_name} has not been registered.")
-        meter_group, dump_frequency, color = self._groups[group_name]
-        meter_group.dump(self._group_steps[group_name], group_name, save, color=color)
+        meter_group, dump_frequency, color, console_output = self._groups[group_name]
+        meter_group.dump(
+            self._group_steps[group_name],
+            group_name,
+            save,
+            color=color,
+            console_output=console_output,
+        )
 
     # ----------------------------------------------------------- #
     # These methods are here for backward compatibility with pytorch_sac
@@ -215,5 +247,11 @@ class Logger(object):
 
     def dump(self, step, save=True):
         for group_name in ["train", "eval"]:
-            meter_group, _, color = self._groups[group_name]
-            meter_group.dump(step, group_name, save, color=color)
+            meter_group, _, color, console_output = self._groups[group_name]
+            meter_group.dump(
+                step,
+                group_name,
+                save,
+                color=color,
+                console_output=console_output,
+            )
