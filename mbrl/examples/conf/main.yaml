@@ -13,13 +13,18 @@ save_video: false
 debug_mode: false
 
 # Name of Experiment series (used as folder name to store results)
-experiment: experiment_name
+experiment: exploration_det
+
+run_id: ${oc.env:RUN_ID,local}
+
 root_dir: "./exp"
 hydra:
   run:
-    dir: ${root_dir}/${algorithm.name}/${experiment}/${overrides.env}/${now:%Y.%m.%d}/${now:%H%M%S}
+    dir: ${root_dir}/${algorithm.name}/${experiment}/${overrides.env}/${run_id}/seed_${seed}/${now:%Y.%m.%d}/${now:%H%M%S}
 
   sweep:
-    dir: ${root_dir}/${algorithm.name}/${experiment}/${overrides.env}/${now:%Y.%m.%d}/${now:%H%M%S}
+    dir: ${root_dir}/${algorithm.name}/${experiment}/${overrides.env}/${run_id}/${now:%Y.%m.%d}/${now:%H%M%S}
+    subdir: job_${hydra.job.num}_seed_${seed}
+
   job:
-    chdir: True
+    chdir: true
