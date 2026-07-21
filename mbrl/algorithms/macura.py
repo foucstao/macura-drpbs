@@ -447,7 +447,8 @@ def train(
             with progress.phase("environment"):
                 if exploration_type_env == "pink":
                     next_obs, reward, terminated, truncated, _ = mbrl.util.common.step_env_and_add_to_buffer_eps(
-                        env, obs, agent, {}, replay_buffer_real_env, eps=action_noise[:, steps_epoch])
+                        env, obs, agent, {}, replay_buffer_real_env, eps=action_noise[:, steps_epoch]
+                        )
                 elif exploration_type_env == "white":
                     next_obs, reward, terminated, truncated, _ = mbrl.util.common.step_env_and_add_to_buffer(
                         env, obs, agent, {"sample": True}, replay_buffer_real_env

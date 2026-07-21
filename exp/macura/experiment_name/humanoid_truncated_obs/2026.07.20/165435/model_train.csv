@@ -1,2 +1,0 @@
-epoch,iteration,model_best_val_score,model_loss,model_val_score,step,train_dataset_size,val_dataset_size
-0.0,0.0,6.8490729331970215,136.63917541503906,6.849534034729004,1,6.0,1.0
