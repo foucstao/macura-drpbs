@@ -97,7 +97,17 @@ def discover_result_files(
     experiment: Optional[str] = None,
     filename: str = "results.csv",
 ) -> List[Path]:
-    """Find result CSVs below an experiment directory.
+    """Find result CSVs for one algorithm/environment/experiment group.
+
+    ``experiment`` is the directory directly below ``algorithm``.  In this
+    project it is also used to identify the environment-action exploration
+    mode, for example ``"exploration_det"``, ``"exploration_pink"`` or
+    ``"exploration_white"``.  Selecting it explicitly prevents runs that use
+    different exploration modes from being merged into the same curve.
+
+    Directories below the selected experiment are searched recursively.  In
+    particular, server/run-id and seed directory names are intentionally not
+    used as filters, so runs from every server and seed are returned together.
 
     Each returned CSV is treated as one independent run/seed.  When a directory
     contains retries of the same seed, pass an explicit file list instead of
@@ -107,14 +117,18 @@ def discover_result_files(
     root = Path(exp_root).expanduser().resolve()
     if algorithm is not None:
         root = root / algorithm
+    if experiment is not None:
+        root = root / experiment
     if not root.is_dir():
         raise FileNotFoundError("Experiment directory does not exist: {}".format(root))
 
     files = sorted(root.rglob(filename))
     if environment is not None:
-        files = [path for path in files if environment in path.parts]
-    if experiment is not None:
-        files = [path for path in files if experiment in path.parts]
+        files = [
+            path
+            for path in files
+            if environment in path.relative_to(root).parts
+        ]
     return files
 
 
@@ -325,8 +339,11 @@ class TrainingCurvePlotter:
     ) -> Tuple[Figure, Axes, Dict[str, CurveSummary]]:
         """Plot algorithm means and cross-seed standard-deviation bands.
 
-        Set ``common_horizon=True`` to compare only the x range observed by all
-        algorithms.  This is useful when one training job is still running.
+        By default, each algorithm is plotted through its own latest observed
+        environment step, so completed runs remain fully visible while other
+        jobs are still running.  Set ``common_horizon=True`` only when a
+        comparison deliberately needs to be truncated to the x range shared by
+        every algorithm.
         """
 
         if not groups:

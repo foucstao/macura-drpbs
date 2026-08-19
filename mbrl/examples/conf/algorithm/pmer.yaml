@@ -1,0 +1,49 @@
+name: "pmer"
+
+# Keep all shared settings identical to this repository's MBPO baseline.
+normalize: true
+normalize_double_precision: true
+target_is_delta: true
+learned_rewards: true
+learn_logvar_bounds: false
+freq_train_model: ${overrides.freq_train_model}
+real_data_ratio: ${overrides.real_data_ratio}
+# PMERModelTrainer accepts per-layer decay coefficients, but the fair comparison
+# uses MBPO's optimizer-level model_wd instead.
+model_decay_weights: [0.0, 0.0, 0.0, 0.0, 0.0]
+
+# Prioritized Model Experience Replay (PMER).
+priority_replay:
+  enabled: true
+  ratio: ${overrides.priority_ratio}
+  capacity: 2000
+  decay: 0.99
+  rank_beta: 3.0
+
+sac_samples_action: true
+initial_exploration_steps: 5000
+random_initial_explore: false
+num_eval_episodes: 1
+
+critic_reset: false
+critic_reset_factor: 1.0
+critic_reset_every_step: 20000
+
+agent:
+  num_inputs: ???
+  action_space:
+    low: ???
+    high: ???
+    shape: ???
+  args:
+    layernorm: false
+    gamma: ${overrides.sac_gamma}
+    tau: ${overrides.sac_tau}
+    alpha: ${overrides.sac_alpha}
+    policy: ${overrides.sac_policy}
+    target_update_interval: ${overrides.sac_target_update_interval}
+    automatic_entropy_tuning: ${overrides.sac_automatic_entropy_tuning}
+    target_entropy: ${overrides.sac_target_entropy}
+    hidden_size: ${overrides.sac_hidden_size}
+    device: ${device}
+    lr: ${overrides.sac_lr}

@@ -13,18 +13,34 @@ save_video: false
 debug_mode: false
 
 # Name of Experiment series (used as folder name to store results)
-experiment: exploration_det
+experiment: default
+experiment_name: "${overrides.exploration_type_env}_${experiment}"
 
 run_id: ${oc.env:RUN_ID,local}
+
+# Optional Weights & Biases logging. CSV files are always kept locally.
+# One project per environment makes within-environment comparisons convenient;
+# override wandb.project=macura-drpbs to keep all environments in one project.
+wandb:
+  enabled: True
+  entity: null
+  project: MBRL-${overrides.env}
+  group: ${algorithm.name}_${experiment_name}
+  name: ${algorithm.name}_seed_${seed}_${run_id}
+  job_type: ${algorithm.name}
+  mode: online
+  notes: null
+  tags:
+    - ${algorithm.name}
+    - ${overrides.env}
+    - ${overrides.exploration_type_env}
+    - ${run_id}
 
 root_dir: "./exp"
 hydra:
   run:
-    dir: ${root_dir}/${algorithm.name}/${experiment}/${run_id}/${overrides.env}/seed_${seed}/${now:%Y.%m.%d}/${now:%H%M%S}
+    dir: ${root_dir}/${algorithm.name}/${experiment_name}/${run_id}/${overrides.env}/seed_${seed}/${now:%Y.%m.%d}/${now:%H%M%S}
 
   sweep:
-    dir: ${root_dir}/${algorithm.name}/${experiment}/${run_id}/${overrides.env}/${run_id}/${now:%Y.%m.%d}/${now:%H%M%S}
+    dir: ${root_dir}/${algorithm.name}/${experiment_name}/${run_id}/${overrides.env}/${now:%Y.%m.%d}/${now:%H%M%S}
     subdir: job_${hydra.job.num}_seed_${seed}
-
-  job:
-    chdir: true

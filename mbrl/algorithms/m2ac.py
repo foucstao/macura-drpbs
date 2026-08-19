@@ -148,8 +148,8 @@ def rollout_model_and_populate_sac_buffer(
 
 
 def calc_uncertainty_score(chosen_means: torch.Tensor, chosen_stds: torch.Tensor,
-                           ensemble_rest_mean: torch.Tensor, ensemble_rest_std: torch.Tensor,
-                           device="cuda") -> torch.Tensor:
+                           ensemble_rest_mean: torch.Tensor,
+                           ensemble_rest_std: torch.Tensor) -> torch.Tensor:
     """This function calculates the Kullback Leiber Divergence between two gaussians but for multiple pairs
     It is assumed that chosen_means, chosen_stds, ensemble_rest_mean, ensemble_rest_std
     are all of shape (batch_size, ).
@@ -168,14 +168,13 @@ def calc_uncertainty_score(chosen_means: torch.Tensor, chosen_stds: torch.Tensor
         torch.Tensor contains the uncertainty scores between all Gaussian pairs
     """
 
-    # all tensors here are of shape[B, n], while B are the simultaneous model rollouts and
-    # n is the size of next observation plus reward site of 1
-    if torch.cuda.is_available():
-        device = 'cuda'
-    else:
-        device = 'cpu'
-    # !maybe change device of torch ones to cpu or cuda if not working automatically !
-    n = torch.ones(chosen_means.size(dim=0)).fill_(chosen_means.size(dim=1)).to(device)
+    # All tensors here are of shape [B, n], where B is the number of
+    # simultaneous model rollouts and n is the prediction dimension.  Derive
+    # temporary tensors from the model output so Hydra's configured device
+    # (CPU or any CUDA index) is respected instead of defaulting to cuda:0.
+    n = chosen_means.new_full(
+        (chosen_means.size(dim=0),), chosen_means.size(dim=1)
+    )
     # n is of size B and contains only values n
     # S1 is refering to Sigma1 so chosen_stds[0] e.g, S2 is refering to Sigma2 so ensemble_rest_std[0] e.g
     log_det_S1 = torch.sum(torch.log(chosen_stds), 1)

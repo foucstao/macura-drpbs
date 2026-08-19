@@ -1,0 +1,63 @@
+name: "mbpo_cari"
+
+normalize: true
+normalize_double_precision: true
+target_is_delta: true
+learned_rewards: true
+freq_train_model: ${overrides.freq_train_model}
+real_data_ratio: ${overrides.real_data_ratio}
+
+# Coverage-adaptive recent rollout initialization. This algorithm continues to
+# use the standard MBPO override files (for example, overrides=mbpo_ant).
+cari:
+  recent_buffer_capacity: 1000
+  coverage_sample_size: 1000
+  rho_max: 0.5
+  rho_init: 0.0
+  rho_ema_decay: 0.9
+  full_rank_ema_decay: 0.9
+  rank_eps: 1.0e-8
+  std_floor: 1.0e-6
+  update_interval: 1
+  warmup_until_recent_full: true
+  use_next_obs_as_seed: true
+
+sac_samples_action: true
+initial_exploration_steps: 5000
+random_initial_explore: false
+num_eval_episodes: 1
+
+# Periodic network reset of SAC agent.
+critic_reset: false
+# critic_reset_factor only has an effect if critic_reset=true:
+# new_weights = (1-crf)*old_weights + crf*new_weights
+critic_reset_factor: 1.0
+critic_reset_every_step: 20000
+
+# --------------------------------------------
+#          SAC Agent configuration
+# --------------------------------------------
+agent:
+  num_inputs: ???
+  action_space:
+    low: ???
+    high: ???
+    shape: ???
+  args:
+    layernorm: false
+    # Critic stability. Huber limits extreme TD-error influence; global
+    # gradient clipping is applied after backward and before optimizer.step().
+    critic_loss_type: mse
+    critic_huber_delta: 10.0
+    critic_grad_clip_norm: null
+    critic_diagnostics_interval: 100
+    gamma: ${overrides.sac_gamma}
+    tau: ${overrides.sac_tau}
+    alpha: ${overrides.sac_alpha}
+    policy: ${overrides.sac_policy}
+    target_update_interval: ${overrides.sac_target_update_interval}
+    automatic_entropy_tuning: ${overrides.sac_automatic_entropy_tuning}
+    target_entropy: ${overrides.sac_target_entropy}
+    hidden_size: ${overrides.sac_hidden_size}
+    device: ${device}
+    lr: ${overrides.sac_lr}
