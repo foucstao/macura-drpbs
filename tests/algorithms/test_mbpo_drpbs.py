@@ -1,6 +1,10 @@
 import numpy as np
+import pytest
 
-from mbrl.algorithms.mbpo_drpbs import rollout_model_and_populate_sac_buffer
+from mbrl.algorithms.mbpo_drpbs import (
+    resolve_recent_buffer_capacity,
+    rollout_model_and_populate_sac_buffer,
+)
 from mbrl.util.replay_buffer import ReplayBuffer
 
 
@@ -35,6 +39,48 @@ def make_buffer(capacity=64):
         action_shape=(1,),
         rng=np.random.default_rng(11),
     )
+
+
+@pytest.mark.parametrize(
+    "configured_capacity, freq_train_model, expected",
+    [(1000, 250, 1000), (None, 250, 250), ("1000", 250, 1000)],
+)
+def test_resolve_recent_buffer_capacity(
+    configured_capacity, freq_train_model, expected
+):
+    assert (
+        resolve_recent_buffer_capacity(configured_capacity, freq_train_model)
+        == expected
+    )
+
+
+@pytest.mark.parametrize("invalid_capacity", [0, -1, "0"])
+def test_resolve_recent_buffer_capacity_rejects_non_positive_values(
+    invalid_capacity,
+):
+    with pytest.raises(ValueError, match="recent_buffer_capacity"):
+        resolve_recent_buffer_capacity(invalid_capacity, 250)
+
+
+def test_recent_buffer_uses_fifo_rolling_window_across_model_updates():
+    recent = make_buffer(capacity=1000)
+
+    for index in range(1250):
+        obs = np.array([float(index), -float(index)], dtype=np.float32)
+        recent.add(
+            obs,
+            np.array([0.0], dtype=np.float32),
+            obs + 0.25,
+            0.0,
+            False,
+            False,
+        )
+        if (index + 1) % 250 == 0:
+            assert len(recent) == min(index + 1, 1000)
+
+    # After five 250-step update intervals, only transitions 250..1249 remain.
+    retained = np.sort(recent.get_all().obs[:, 0])
+    assert np.array_equal(retained, np.arange(250, 1250, dtype=np.float32))
 
 
 def test_rollout_accepts_explicit_initial_observations():

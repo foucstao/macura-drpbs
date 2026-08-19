@@ -1,3 +1,0 @@
-- algorithm=mbpo
-- overrides=mbpo_humanoid
-- device=cuda:1

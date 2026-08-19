@@ -1,13 +1,7 @@
 # Experiment outputs
 /outputs/
 /wandb/
-
-# Keep experiment logs, CSV metrics, and Hydra configs in Git. Only exclude
-# heavyweight model checkpoints and replay-buffer snapshots under exp/.
-/exp/**/*.pth
-/exp/**/*.pt
-/exp/**/*.ckpt
-/exp/**/replay_buffer*.npz
+/exp/
 
 # Python
 **/__pycache__/

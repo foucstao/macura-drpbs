@@ -12,6 +12,8 @@ import termcolor
 import torch
 import tqdm
 
+from .wandb_support import log_metrics
+
 LogFormatType = List[Tuple[str, str, str]]
 LogTypes = Union[int, float, torch.Tensor]
 
@@ -103,14 +105,17 @@ class MetersGroup(object):
         console_output: bool = True,
     ):
         if len(self._meters) == 0:
-            return
+            return None
         if save:
             data = dict([(key, meter.value()) for key, meter in self._meters.items()])
             data["step"] = step
             self._dump_to_csv(data)
             if console_output:
                 self._dump_to_console(data, prefix, color)
+        else:
+            data = None
         self._meters.clear()
+        return data
 
 
 class Logger(object):
@@ -213,13 +218,15 @@ class Logger(object):
         if group_name not in self._groups:
             raise ValueError(f"Group {group_name} has not been registered.")
         meter_group, dump_frequency, color, console_output = self._groups[group_name]
-        meter_group.dump(
+        data = meter_group.dump(
             self._group_steps[group_name],
             group_name,
             save,
             color=color,
             console_output=console_output,
         )
+        if data is not None:
+            log_metrics(group_name, data)
 
     # ----------------------------------------------------------- #
     # These methods are here for backward compatibility with pytorch_sac
@@ -248,10 +255,12 @@ class Logger(object):
     def dump(self, step, save=True):
         for group_name in ["train", "eval"]:
             meter_group, _, color, console_output = self._groups[group_name]
-            meter_group.dump(
+            data = meter_group.dump(
                 step,
                 group_name,
                 save,
                 color=color,
                 console_output=console_output,
             )
+            if data is not None:
+                log_metrics(group_name, data)

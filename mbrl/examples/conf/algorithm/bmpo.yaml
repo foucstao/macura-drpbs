@@ -1,0 +1,61 @@
+name: "bmpo"
+
+normalize: true
+normalize_double_precision: true
+target_is_delta: true
+learned_rewards: true
+freq_train_model: ${overrides.freq_train_model}
+real_data_ratio: ${overrides.real_data_ratio}
+
+sac_samples_action: true
+initial_exploration_steps: 5000
+random_initial_explore: false
+num_eval_episodes: 1
+
+# BMPO-specific components. The backward dynamics ensemble is constructed with
+# exactly the same architecture, optimizer settings, and elite count as the
+# forward MBPO ensemble.
+backward_rollout_schedule: [20, 100, 1, 1]
+beta_schedule: [0, 100, 0.0, 0.0]
+last_n_epoch: 10
+planning_horizon: 0  # retained for official-code compatibility; unused upstream
+backward_policy_var: 0.01
+backward_policy_hidden_size: 256
+backward_policy_batch_size: 256
+backward_policy_lr: ${overrides.sac_lr}
+backward_policy_updates_per_step: 1
+backward_policy_updates_every_steps: 1
+
+# match_mbpo keeps the synthetic-transition capacity and per-update generation
+# budget equal to MBPO. Set to "official" to give each direction the full MBPO
+# start-state batch, as done in the authors' repository.
+synthetic_budget_mode: "match_mbpo"
+
+#Periodic network reset of SAC agent
+critic_reset: false
+#critic_reset_factor = crf, only has effect if critic_reset = true
+# new_weights = (1-crf)*old_weights+crf*new_weights
+critic_reset_factor: 1.0
+critic_reset_every_step: 20000 # env_steps
+
+# --------------------------------------------
+#          SAC Agent configuration
+# --------------------------------------------
+agent:
+  num_inputs: ???
+  action_space:
+    low: ???
+    high: ???
+    shape: ???
+  args:
+    layernorm: false
+    gamma: ${overrides.sac_gamma}
+    tau: ${overrides.sac_tau}
+    alpha: ${overrides.sac_alpha}
+    policy: ${overrides.sac_policy}
+    target_update_interval: ${overrides.sac_target_update_interval}
+    automatic_entropy_tuning: ${overrides.sac_automatic_entropy_tuning}
+    target_entropy: ${overrides.sac_target_entropy}
+    hidden_size: ${overrides.sac_hidden_size}
+    device: ${device}
+    lr: ${overrides.sac_lr}

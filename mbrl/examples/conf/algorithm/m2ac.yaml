@@ -11,7 +11,7 @@ sac_samples_action: true
 initial_exploration_steps: 5000
 random_initial_explore: false
 num_eval_episodes: 5
-max_rollout_length: 10
+max_rollout_length: 5
 masking_rate_H1: 0.5
 model_error_penalty_coefficient: 0.001
 

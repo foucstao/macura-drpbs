@@ -13,7 +13,6 @@ from mbrl.third_party.pytorch_sac_pranz24.model import (
     DeterministicPolicyLN
 )
 from mbrl.third_party.pytorch_sac_pranz24.utils import hard_update, soft_update
-import wandb
 
 class SAC(object):
     def __init__(self, num_inputs, action_space, args):

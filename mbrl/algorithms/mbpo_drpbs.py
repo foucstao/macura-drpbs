@@ -37,6 +37,26 @@ MBPO_LOG_FORMAT = mbrl.constants.EVAL_LOG_FORMAT + [
 ]
 
 
+def resolve_recent_buffer_capacity(
+    configured_capacity: Optional[int], freq_train_model: int
+) -> int:
+    """Resolve and validate the rolling recent-buffer capacity.
+
+    Older configurations do not contain ``recent_buffer_capacity``.  Falling
+    back to ``freq_train_model`` preserves their original one-model-update
+    window semantics.
+    """
+
+    capacity = (
+        int(freq_train_model)
+        if configured_capacity is None
+        else int(configured_capacity)
+    )
+    if capacity < 1:
+        raise ValueError("drpbs.recent_buffer_capacity must be at least 1.")
+    return capacity
+
+
 def rollout_model_and_populate_sac_buffer(
         model_env: mbrl.models.ModelEnv,
         replay_buffer: mbrl.util.ReplayBuffer,
@@ -196,20 +216,25 @@ def train(
     )
     progress.refresh(force=True)
 
-    def make_recent_replay_buffer(update_index: int) -> mbrl.util.ReplayBuffer:
-        # Use a separate RNG so DR-PBS bookkeeping cannot perturb original MBPO RNG.
-        recent_seed = int(cfg.seed if cfg.seed is not None else 0) + 100003 + update_index
-        return mbrl.util.ReplayBuffer(
-            max(int(cfg.algorithm.freq_train_model), 1),
-            obs_shape,
-            act_shape,
-            obs_type=dtype,
-            action_type=dtype,
-            reward_type=dtype,
-            rng=np.random.default_rng(recent_seed),
-        )
-
-    recent_replay_buffer = make_recent_replay_buffer(0)
+    configured_recent_capacity = cfg.algorithm.drpbs.get(
+        "recent_buffer_capacity", None
+    )
+    recent_buffer_capacity = resolve_recent_buffer_capacity(
+        configured_recent_capacity, cfg.algorithm.freq_train_model
+    )
+    # ReplayBuffer overwrites its oldest entries once capacity is reached, so
+    # keeping this instance for the whole run implements a rolling FIFO window.
+    # Its RNG is separate so DR-PBS bookkeeping cannot perturb original MBPO RNG.
+    recent_seed = int(cfg.seed if cfg.seed is not None else 0) + 100003
+    recent_replay_buffer = mbrl.util.ReplayBuffer(
+        recent_buffer_capacity,
+        obs_shape,
+        act_shape,
+        obs_type=dtype,
+        action_type=dtype,
+        reward_type=dtype,
+        rng=np.random.default_rng(recent_seed),
+    )
 
     def add_to_recent_buffer(transition) -> None:
         recent_replay_buffer.add(*transition)
@@ -222,7 +247,10 @@ def train(
         replay_buffer=replay_buffer,
     )
     progress.set_context(
-        real_buffer=len(replay_buffer), real_capacity=replay_buffer.capacity
+        real_buffer=len(replay_buffer),
+        real_capacity=replay_buffer.capacity,
+        recent_buffer=len(recent_replay_buffer),
+        recent_capacity=recent_replay_buffer.capacity,
     )
     # ---------------------------------------------------------
     # --------------------- Training Loop ---------------------
@@ -329,7 +357,11 @@ def train(
                 else:
                     progress.write("Pls choose pink, white or det as exploration_type_env!")
                     raise NotImplementedError
-            progress.set_context(real_buffer=len(replay_buffer))
+            progress.set_context(
+                real_buffer=len(replay_buffer),
+                recent_buffer=len(recent_replay_buffer),
+                recent_capacity=recent_replay_buffer.capacity,
+            )
             # --------------- Model Training -----------------
             if (env_steps + 1) % cfg.overrides.freq_train_model == 0:
                 with progress.phase("drpbs", refresh=True):
@@ -386,7 +418,6 @@ def train(
                 if not silent:
                     logger.log_data(DRPBS_LOG_GROUP, seed_selector.last_metrics)
                 model_updates += 1
-                recent_replay_buffer = make_recent_replay_buffer(model_updates)
 
                 if debug_mode:
                     progress.write(
